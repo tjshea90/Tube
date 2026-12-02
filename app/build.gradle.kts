@@ -64,7 +64,11 @@ android {
         }
     }
 
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // forward -Plive=true to the test JVM (live YouTube smoke tests are opt-in)
+        unitTests.all { it.systemProperty("live", providers.gradleProperty("live").getOrElse("false")) }
+    }
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
 

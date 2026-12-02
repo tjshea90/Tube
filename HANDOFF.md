@@ -1,7 +1,7 @@
 # HANDOFF — read this first, update it at every milestone
 
 ## Status
-- Phase: **M0 scaffold** (project skeleton, checkpoint system, CI) — in progress
+- Phase: **M1** (data layer done + live-verified; UI next)
 - Repo remote: ATTACHED `https://github.com/tjshea90/Tube.git` (branch `main`); session checkout is /home/user/Tube. In a new session: `add_repo` tjshea90/Tube (push) then clone/`git remote` as needed.
 - Last verified build: `./gradlew :app:assembleDebug` GREEN (M0 skeleton, minimal activity)
 
@@ -12,19 +12,22 @@ server-side Premium (YouTube Music Premium catalogue, Premium-bitrate streams). 
 which is against YouTube's ToS — user accepted this by requesting the app; mention once in README, don't nag.
 
 ## Milestone ladder
-- [ ] **M0** scaffold: Gradle builds, hooks + checkpoint scripts, CI, docs  ← current
-- [ ] **M1** extractor + data: Downloader, search (+suggestions), trending/home, StreamInfo; live JVM smoke test passes
+- [x] **M0** scaffold: Gradle builds, hooks + checkpoint scripts, CI, docs
+- [ ] **M1** extractor + data ✅(data layer)  + Home/Search UI ← current
 - [ ] **M2** player: stream picker (≤720p H.264 + AAC), ExoPlayer, own Compose controls, chunked range data source, MediaSession service (background + notification)
 - [ ] **M3** library: subscriptions (channel pages), watch history + resume position, playlists, import/export
 - [ ] **M4** premium-like extras: downloads (DownloadService + MediaMuxer), audio-only mode, sleep timer, SponsorBlock, speed
 - [ ] **M5** low-RAM hardening: baseline profile, R8 audit, memory/trim callbacks, size budget check, font-scale/orientation checks
 
 ## Done
-(nothing yet)
+- **M0 scaffold** ✅ Gradle/AGP 9.5.3 build green, hooks + checkpoint ladder tested (push OK), CI workflow written (not yet seen running), docs.
+- **M1a data layer** ✅ `net/OkDownloader`, `data/YtRepo` (search, suggestions, home kiosk, StreamInfo→PlayInfo), `LiveExtractTest` PASSES live from the container:
+  search 20 items/0.7 s, suggestions OK, home kiosk 15 items, stream extraction 2.1 s (JVM), audio+video URLs fetch with HTTP 206.
+  FINDING: YouTube returns NO muxed streams now — only video-only (avc1 up to 1080p, vp9, av01) + audio (mp4 48/128 kbps, webm opus) → player MUST merge video-only + audio (MergingMediaSource).
 
 ## NEXT STEPS
-1. Finish M0: confirm `./gradlew :app:assembleDebug` is green, commit, try `add_repo tjshea90/Tube` (push) and push `main`.
-2. M1: write `net/OkDownloader.kt`, `data/Repo.kt`, `LiveExtractTest`, then Home/Search UI.
+1. M1b UI: theme (`ui/Theme.kt`), hand-rolled back stack (`ui/Nav.kt`), Home + Search screens with suggestions, video cards (Coil thumbnails, small memory cache), `TubeApp` init (YtRepo.init(OkDownloader()), Coil ImageLoader config, onTrimMemory).
+2. M2 player: `playback/StreamPicker.kt` (avc1 ≤720p + AAC), `playback/PlaybackService.kt` (MediaSessionService + ExoPlayer, MergingMediaSource of ProgressiveMediaSource), Compose controls + Watch screen, chunked-range data source if throttling observed.
 
 ## Decisions (don't re-litigate)
 - Compose + Material 3, single Activity, hand-rolled back stack (no Navigation lib) — lighter on 2 GB.
