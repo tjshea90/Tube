@@ -30,6 +30,7 @@ data class Now(
     val maxHeight: Int = 720,
     val playingHeight: Int = 0,
     val audioOnly: Boolean = false,
+    val sourceKind: String = "-",
 )
 
 /**
@@ -58,7 +59,7 @@ object Playback : Player.Listener {
         _now.value = Now(url = url, loading = true, maxHeight = Prefs.maxHeight)
         val pl = player(); pl.removeListener(this); pl.addListener(this)
         job = scope.launch {
-            try { begin(YtRepo.play(url), startMs) }
+            try { val info = YtRepo.play(url); PlayerStats.newVideo(info.title); begin(info, startMs) }
             catch (c: CancellationException) { throw c }
             catch (e: Throwable) { _now.update { it.copy(loading = false, error = friendly(e)) } }
         }
@@ -67,15 +68,19 @@ object Playback : Player.Listener {
     private fun begin(info: PlayInfo, startMs: Long) {
         val st = _now.value
         val plan = StreamPicker.plan(info, st.maxHeight, VP9, st.audioOnly)
-        val src = PlayerHub.buildSource(info, plan)
-        if (src == null) { _now.update { it.copy(loading = false, error = "No playable stream found") }; return }
+        val built = PlayerHub.buildSource(info, plan)
+        if (built == null) { _now.update { it.copy(loading = false, error = "No playable stream found") }; return }
         val pl = player()
-        pl.setMediaSource(src, if (startMs > 0) startMs else C.TIME_UNSET)
+        PlayerHub.setTunneling(Prefs.tunneling)
+        PlayerStats.sourceKind = built.kind
+        PlayerStats.log("play ${plan.video?.height ?: 0}p ${plan.video?.codec?.take(9) ?: "-"} ${plan.video?.fps ?: 0}fps + audio ${plan.audio?.bitrate ?: 0}k via ${built.kind} " +
+            "tunneling=${Prefs.tunneling} surfaceWA=${Prefs.surfaceWorkaround} hwOnly=${Prefs.hwDecoderOnly}")
+        pl.setMediaSource(built.source, if (startMs > 0) startMs else C.TIME_UNSET)
         pl.setPlaybackSpeed(Prefs.speed)
         pl.prepare()
         pl.playWhenReady = true
         _now.value = st.copy(info = info, loading = false, error = null,
-            heights = StreamPicker.heights(info, VP9), playingHeight = plan.video?.height ?: 0)
+            heights = StreamPicker.heights(info, VP9), playingHeight = plan.video?.height ?: 0, sourceKind = built.kind)
     }
 
     fun setQuality(height: Int) {
@@ -88,6 +93,12 @@ object Playback : Player.Listener {
     fun setAudioOnly(on: Boolean) {
         val info = _now.value.info ?: return
         _now.update { it.copy(audioOnly = on) }
+        begin(info, player().currentPosition)
+    }
+
+    /** Re-apply playback settings (tunneling / decoder workarounds): rebuilds the source at the current position. */
+    fun reload() {
+        val info = _now.value.info ?: return
         begin(info, player().currentPosition)
     }
 
@@ -115,7 +126,8 @@ object Playback : Player.Listener {
 
     override fun onPlayerError(error: PlaybackException) {
         val cause = error.cause
-        val expired = cause is HttpDataSource.InvalidResponseCodeException && cause.responseCode in intArrayOf(403, 404, 410)
+        val expired = (cause is HttpDataSource.InvalidResponseCodeException && cause.responseCode in intArrayOf(403, 404, 410)) ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
         val info = _now.value.info
         if (expired && info != null && retries < 2) {
             retries++

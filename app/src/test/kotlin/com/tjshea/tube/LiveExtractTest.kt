@@ -184,4 +184,45 @@ class LiveExtractTest {
             }
         }
     }
+
+    /** The NewPipe DASH path end to end on the wire: manifest -> init/index -> first segments, with YoutubeDataSource's request shape. */
+    @Test fun dash_path_on_the_wire() = runBlocking {
+        val p = YtRepo.play("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        val plan = com.tjshea.tube.playback.StreamPicker.plan(p, 480, false, false)
+        val ua = org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(null)
+        for ((label, url, manifest) in listOf(Triple("video", plan.video!!.url, plan.video!!.manifest), Triple("audio", plan.audio!!.url, plan.audio!!.manifest))) {
+            assertTrue("no DASH manifest for $label", manifest != null)
+            // well-formed XML?
+            javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(java.io.ByteArrayInputStream(manifest!!.toByteArray()))
+            val idx = Regex("indexRange=\"(\\d+)-(\\d+)\"").find(manifest)!!.groupValues.drop(1).map { it.toLong() }
+            val init = Regex("<Initialization range=\"(\\d+)-(\\d+)\"").find(manifest)!!.groupValues.drop(1).map { it.toLong() }
+            println("DASH $label: ${manifest.length} chars, init=${init} index=${idx}  mimeType=${Regex("mimeType=\"([^\"]*)\"").find(manifest)?.groupValues?.get(1)} " +
+                "codecs=${Regex("codecs=\"([^\"]*)\"").find(manifest)?.groupValues?.get(1)}")
+            var rn = 0
+            fun get(a: Long, b: Long): ByteArray {
+                val req = Request.Builder().url("$url&rn=${rn++}&range=$a-$b").header("User-Agent", ua).header("TE", "trailers")
+                    .post(okhttp3.RequestBody.create(null, byteArrayOf(0x78, 0))).build()
+                Http.client.newCall(req).execute().use { r ->
+                    val body = r.body.bytes()
+                    assertTrue("$label range $a-$b -> HTTP ${r.code}", r.code in 200..206)
+                    return body
+                }
+            }
+            val initBytes = get(init[0], init[1])
+            val indexBytes = get(idx[0], idx[1])
+            println("   init ${initBytes.size}B starts '${String(initBytes.copyOfRange(4, 8))}'; index ${indexBytes.size}B starts '${String(indexBytes.copyOfRange(4, 8))}'")
+            // parse sidx: version/flags(4) refId(4) timescale(4) then v0: ept(4) first_offset(4) | v1: 8+8, reserved(2) refCount(2) then 12B refs
+            val bb = java.nio.ByteBuffer.wrap(indexBytes); bb.position(8); val ver = bb.get().toInt(); bb.position(16); val timescale = bb.int
+            val firstOffset = if (ver == 0) { bb.int; bb.int.toLong() } else { bb.long; bb.long }
+            bb.short; val count = bb.short.toInt() and 0xffff
+            var pos = idx[1] + 1 + firstOffset; var dur = 0.0
+            val segs = ArrayList<Pair<Long, Long>>()
+            repeat(count) { val size = (bb.int and 0x7fffffff).toLong(); val d = bb.int; bb.int; segs += pos to (pos + size - 1); pos += size; dur += d.toDouble() / timescale }
+            println("   sidx: $count segments, total ${"%.1f".format(dur)}s (video says ${p.durationSec}s), first segs=${segs.take(3).map { "${it.first}-${it.second}(${(it.second - it.first + 1) / 1000}KB)" }}")
+            assertTrue(count > 5)
+            val t = System.nanoTime(); var bytes = 0L
+            for ((a, b) in segs.take(4)) { val seg = get(a, b); bytes += seg.size; assertTrue("segment is not a fragment", String(seg.copyOfRange(4, 8)) in listOf("moof", "styp", "sidx")) }
+            println("   first 4 segments: ${bytes / 1000} KB in ${"%.2f".format((System.nanoTime() - t) / 1e9)}s")
+        }
+    }
 }

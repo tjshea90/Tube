@@ -20,6 +20,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 import kotlin.math.abs
 
 /** All YouTube access. Pure JVM (no Android APIs) so it can be smoke-tested off-device. */
@@ -72,9 +74,9 @@ object YtRepo {
             thumb = pickThumb(s.thumbnails),
             isLive = s.streamType == StreamType.LIVE_STREAM || s.streamType == StreamType.AUDIO_LIVE_STREAM,
             hlsUrl = s.hlsUrl.takeIf { !it.isNullOrBlank() },
-            muxed = s.videoStreams.orEmpty().mapNotNull(::vs),
-            videoOnly = s.videoOnlyStreams.orEmpty().mapNotNull(::vs),
-            audio = s.audioStreams.orEmpty().mapNotNull(::au),
+            muxed = s.videoStreams.orEmpty().mapNotNull { vs(it, s.duration) },
+            videoOnly = s.videoOnlyStreams.orEmpty().mapNotNull { vs(it, s.duration) },
+            audio = s.audioStreams.orEmpty().mapNotNull { au(it, s.duration) },
             related = s.relatedItems.orEmpty().mapNotNull(::map),
         )
     }
@@ -100,7 +102,12 @@ object YtRepo {
     private val idRegex = Regex("""(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-]{11})""")
     fun videoId(url: String?): String? = url?.let { idRegex.find(it)?.groupValues?.get(1) }
 
-    private fun vs(s: VideoStream): VideoStreamInfo? {
+    /** DASH manifest for a progressive video-only/audio stream, exactly as NewPipe builds it. Null => fall back to progressive. */
+    private fun dash(url: String, item: ItagItem?, durationSec: Long): String? = try {
+        if (item == null) null else YoutubeProgressiveDashManifestCreator.fromProgressiveStreamingUrl(url, item, durationSec)
+    } catch (e: Exception) { null }
+
+    private fun vs(s: VideoStream, durationSec: Long): VideoStreamInfo? {
         if (!s.isUrl || s.content.isNullOrBlank()) return null
         val delivery = s.deliveryMethod.name
         if (delivery != "PROGRESSIVE_HTTP") return null
@@ -108,16 +115,18 @@ object YtRepo {
             url = s.content, height = s.height, width = s.width, fps = s.fps,
             codec = s.codec.orEmpty(), mime = s.format?.mimeType.orEmpty(), bitrate = s.bitrate,
             videoOnly = s.isVideoOnly, contentLength = s.itagItem?.contentLength ?: -1,
+            manifest = if (s.isVideoOnly) dash(s.content, s.itagItem, durationSec) else null,
         )
     }
 
-    private fun au(s: AudioStream): AudioStreamInfo? {
+    private fun au(s: AudioStream, durationSec: Long): AudioStreamInfo? {
         if (!s.isUrl || s.content.isNullOrBlank()) return null
         if (s.deliveryMethod.name != "PROGRESSIVE_HTTP") return null
         return AudioStreamInfo(
             url = s.content, mime = s.format?.mimeType.orEmpty(), codec = s.codec.orEmpty(),
             bitrate = s.averageBitrate.takeIf { it > 0 } ?: s.bitrate, contentLength = s.itagItem?.contentLength ?: -1,
             trackId = s.audioTrackId, isOriginal = s.audioTrackType?.name.let { it == null || it == "ORIGINAL" },
+            manifest = dash(s.content, s.itagItem, durationSec),
         )
     }
 }

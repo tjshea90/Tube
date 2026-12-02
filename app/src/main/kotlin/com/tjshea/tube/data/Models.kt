@@ -52,6 +52,8 @@ data class VideoStreamInfo(
     val bitrate: Int,
     val videoOnly: Boolean,
     val contentLength: Long,
+    /** DASH manifest built by the extractor for this progressive stream (NewPipe plays YouTube this way). */
+    val manifest: String? = null,
 )
 
 @Immutable
@@ -63,6 +65,7 @@ data class AudioStreamInfo(
     val contentLength: Long,
     val trackId: String?,
     val isOriginal: Boolean,
+    val manifest: String? = null,
 )
 
 @Immutable

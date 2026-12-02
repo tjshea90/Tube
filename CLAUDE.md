@@ -25,7 +25,7 @@ Default playback ≤ 720p H.264 (+ AAC); the MT8168 hardware decodes H.264 relia
 
 ## Stack (keep it small)
 Kotlin · Jetpack Compose Material 3 (static dark theme, no dynamic color on Android 10) · Media3 ExoPlayer + MediaSession ·
-NewPipeExtractor (JitPack, no Google APIs, no sign-in) · OkHttp 5 · Coil 3 · own tiny JSON store (org.json) · no Room/Hilt/Navigation lib.
+NewPipeExtractor (JitPack, no Google APIs, no sign-in; streams played as per-stream DASH like NewPipe — see HANDOFF) · OkHttp 5 · Coil 3 · own tiny JSON store (org.json) · no Room/Hilt/Navigation lib.
 All local data (subscriptions, history, positions) lives in `filesDir/*.json`; import/export for backup.
 
 ## Build / verify

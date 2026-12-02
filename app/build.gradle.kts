@@ -63,8 +63,8 @@ android {
         applicationId = "com.tjshea.tube"
         minSdk = 29          // Android 10 (the Go tablet)
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
     }
 
     // Only English strings/resources: libraries drag in dozens of locales we never show.
@@ -144,6 +144,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.hls)
+    implementation(libs.media3.dash)
     implementation(libs.media3.datasource.okhttp)
 
     implementation(libs.okhttp)
