@@ -1,0 +1,50 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['m*', 'v*']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'   # weekly: detect YouTube breaking the extractor
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # WIP autosave commits are for backup only; skip CI for them.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'wip:')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Release APK (R8 + resource shrink, armeabi-v7a)
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: APK size report
+        run: ls -l app/build/outputs/apk/release/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tube-release-apk
+          path: app/build/outputs/apk/release/*.apk
+      - name: Publish GitHub Release on milestone tags
+        if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "Tube-${GITHUB_REF_NAME}.apk"
+          gh release create "$GITHUB_REF_NAME" "Tube-${GITHUB_REF_NAME}.apk" --title "$GITHUB_REF_NAME" --notes "See HANDOFF.md" || gh release upload "$GITHUB_REF_NAME" "Tube-${GITHUB_REF_NAME}.apk" --clobber
+
+  live-extract:
+    # Real YouTube request from a GitHub runner (the sandbox may differ). Weekly + manual.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest -Plive=true --tests '*LiveExtractTest*'

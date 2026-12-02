@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Tube" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tube_bg</item>
+        <item name="android:statusBarColor">@color/tube_bg</item>
+        <item name="android:navigationBarColor">@color/tube_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
