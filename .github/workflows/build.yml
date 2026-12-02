@@ -2,7 +2,6 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ['m*', 'v*']
   pull_request:
   workflow_dispatch:
   schedule:
@@ -31,12 +30,18 @@ jobs:
         with:
           name: tube-release-apk
           path: app/build/outputs/apk/release/*.apk
-      - name: Publish GitHub Release on milestone tags
-        if: startsWith(github.ref, 'refs/tags/')
-        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: Publish GitHub Release for milestone commits
+        # Commit message "milestone(NAME): ..." => release NAME (tag is created server-side by gh; the cloud
+        # sandbox cannot push tags). Re-runs just replace the APK.
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'milestone(')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ github.event.head_commit.message }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "Tube-${GITHUB_REF_NAME}.apk"
-          gh release create "$GITHUB_REF_NAME" "Tube-${GITHUB_REF_NAME}.apk" --title "$GITHUB_REF_NAME" --notes "See HANDOFF.md" || gh release upload "$GITHUB_REF_NAME" "Tube-${GITHUB_REF_NAME}.apk" --clobber
+          NAME=$(printf '%s' "$MSG" | head -1 | sed -E 's/^milestone\(([^)]+)\).*/\1/')
+          cp app/build/outputs/apk/release/app-release.apk "Tube-${NAME}.apk"
+          gh release create "$NAME" "Tube-${NAME}.apk" --target "$GITHUB_SHA" --title "$NAME" --notes "Sideload-ready release APK (armeabi-v7a, minSdk 29). See HANDOFF.md." \
+            || gh release upload "$NAME" "Tube-${NAME}.apk" --clobber
 
   live-extract:
     # Real YouTube request from a GitHub runner (the sandbox may differ). Weekly + manual.

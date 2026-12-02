@@ -24,7 +24,10 @@ push_now() {
   have_remote || { echo "NO_REMOTE $(date -u +%FT%TZ)" > "$S/push_status"; return 1; }
   local d=2
   for i in 1 2 3 4; do
-    if git push -u origin HEAD >/dev/null 2>&1 && { [ -z "$tag" ] || git push origin "$tag" >/dev/null 2>&1; }; then
+    if git push -u origin HEAD >/dev/null 2>&1; then
+      # Tag pushes are refused (HTTP 403) by the cloud git proxy: best effort only. Milestone releases are created
+      # server-side by CI from a "milestone(NAME): ..." commit message instead (see .github/workflows/build.yml).
+      [ -n "$tag" ] && git push origin "$tag" >/dev/null 2>&1
       echo "OK $(git rev-parse --short HEAD) $(date -u +%FT%TZ)" > "$S/push_status"; return 0
     fi
     sleep $d; d=$((d*2))
@@ -50,6 +53,7 @@ echo "$now" > "$S/last_auto"
 if [ $auto -eq 1 ]; then
   git commit -q -m "wip: autosave $(date -u +%FT%TZ)" >/dev/null 2>&1
 else
+  case "$tag" in "") :;; *) case "$msg" in milestone\(*) :;; *) msg="milestone($tag): ${msg:-milestone}";; esac;; esac
   git commit -q -m "${msg:-checkpoint}" >/dev/null 2>&1
 fi
 [ -n "$tag" ] && git tag -f -a "$tag" -m "${msg:-milestone $tag}" >/dev/null 2>&1

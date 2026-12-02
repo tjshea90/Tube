@@ -13,7 +13,7 @@ Checkpoint ladder — all automatic via `.claude/settings.json` hooks + `tools/c
 - **L1** end of every turn (Stop hook) → forced `wip:` commit + push
 - **L2** after each finished unit of work → `bash tools/checkpoint.sh "feat: ..."` (real message)
 - **L3** each milestone → `bash tools/checkpoint.sh --tag mN-name "msg"` AND update HANDOFF.md
-  (Done / NEXT STEPS must be accurate *before* tagging). Tags trigger a CI Release with the APK.
+  (Done / NEXT STEPS must be accurate *before* tagging). A `milestone(NAME): ...` commit makes CI publish a GitHub Release with the APK (tag pushes are 403 from the cloud proxy).
 Rule: before starting any task >10 minutes, write its plan + first step under `## NEXT STEPS` in HANDOFF.md.
 Rule: never leave HANDOFF.md describing work that isn't in a commit.
 
