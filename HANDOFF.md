@@ -2,7 +2,7 @@
 
 ## Status
 - Phase: **M0 scaffold** (project skeleton, checkpoint system, CI) — in progress
-- Repo remote: NOT YET ATTACHED (tjshea90/Tube did not exist / app lacked access when checked). Local git only.
+- Repo remote: ATTACHED `https://github.com/tjshea90/Tube.git` (branch `main`); session checkout is /home/user/Tube. In a new session: `add_repo` tjshea90/Tube (push) then clone/`git remote` as needed.
 - Last verified build: `./gradlew :app:assembleDebug` GREEN (M0 skeleton, minimal activity)
 
 ## What the product is
