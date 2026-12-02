@@ -20,8 +20,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Unit tests + debug APK
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Android 10 API-compat scan (fails on calls to methods that don't exist on API 29)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-29" >/dev/null || true
+          python3 tools/apicheck.py
       - name: Release APK (R8 + resource shrink, armeabi-v7a)
         run: ./gradlew --no-daemon :app:assembleRelease
       - name: APK size report

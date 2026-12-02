@@ -1,7 +1,7 @@
 # HANDOFF — read this first, update it at every milestone
 
 ## Status
-- Phase: **M2 done in code, NOT yet verified on a device** → next is M3 (library) while the user tests the APK on the tablet.
+- Phase: **M2 — user is testing on the tablet.** 0.1.1 fixes the first on-device crash (see Gotchas). Next is M3 (library) once playback is confirmed working.
 - Repo remote: ATTACHED `https://github.com/tjshea90/Tube.git` (branch `main`); session checkout /home/user/Tube. New session: `add_repo` tjshea90/Tube (push) → clone → `bash tools/setup-env.sh`.
 - Last verified: `testDebugUnitTest` (StreamPicker/Fmt) GREEN, `assembleRelease` GREEN → **6.0 MB APK**, minSdk 29, `armeabi-v7a`, R8 clean (no missing rules). Live YouTube extraction test GREEN from container.
 - NOT verified (no emulator in cloud): any on-device behaviour — Compose UI layout, ExoPlayer decode on MT8168, notification/foreground service, R8-shrunk extractor at runtime, Rhino JS speed on Cortex-A53. CI can't be inspected from the container (gh token invalid, GitHub MCP blocked).
@@ -27,7 +27,7 @@ which is against YouTube's ToS — user accepted this by requesting the app; men
   FINDING: YouTube returns NO muxed streams now — only video-only (avc1 up to 1080p, vp9, av01) + audio (mp4 48/128 kbps, webm opus) → player MUST merge video-only + audio (MergingMediaSource).
 
 ## NEXT STEPS
-1. **User test pass first**: install `Tube-m2-player.apk` (GitHub Release `m2-player`, or `app/build/outputs/apk/release/app-release.apk`) on the tablet; fix whatever the user reports (likely: first-video extraction latency, SurfaceView/controls glitches, notification).
+1. **User test pass first**: install 0.1.1 (GitHub Release `m2-fix1`, or `app/build/outputs/apk/release/app-release.apk`) on the tablet and confirm a video plays (extraction → merge video+audio → decode); fix whatever the user reports (likely: first-video extraction latency, SurfaceView/controls glitches, notification).
 2. M3 library: `data/JsonStore.kt` (atomic write, org.json) → subscriptions, watch history (cap 500) + resume position (save every ~10 s in `Playback`), Channel screen (`ChannelInfo`/`ChannelTabInfo`, Videos tab), playlists screen, bottom NavigationBar / NavigationRail (>=720dp), Library screen, import/export JSON + NewPipe-format subscription import.
 3. Search results currently filtered to videos only (`HomeVm`): add channel/playlist cards once Channel screen exists (`Item.Channel`, `Item.Playlist` already mapped in `YtRepo`).
 4. M4: DownloadService (video-only avc1 + m4a → MediaMuxer mp4), sleep timer, SponsorBlock (sponsor.ajay.app reachable), captions (SingleSampleMediaSource), POST_NOTIFICATIONS prompt for API 33+ devices.
@@ -41,6 +41,9 @@ which is against YouTube's ToS — user accepted this by requesting the app; men
 - No account sign-in in v1 (Google sign-in needs Play Services). Subscriptions are local; import from NewPipe/Takeout.
 
 ## Gotchas / findings
+- **FIRST DEVICE BUG (fixed in 0.1.1)**: opening a video showed `NoSuchMethodError: URLDecoder.decode(String, Charset)`. NewPipeExtractor calls Java-10 JDK methods that Android 10 lacks (API 33); D8/R8 + core-library desugaring do NOT backport them. Fix = build-time ASM rewrite in `app/build.gradle.kts` (`ApiCompatFactory`, applied to ALL classes incl. dependencies) routing `URLDecoder.decode/URLEncoder.encode(String,Charset)` to `compat/Compat.kt`. (A `buildSrc` version failed: its classloader can't see AGP classes — keep the factory inside the build script.)
+- **Static Android-10 API check** (no emulator, so this is our safety net): `python3 tools/apicheck.py` scans the DEBUG apk's dex for calls to java.*/android.* methods/fields/classes missing from the API-29 android.jar. androidx hits are version-gated and ignored; known-benign others are in `ALLOW`. Exit 1 = new unreviewed risk. Runs in CI. **Run it after every dependency bump**; if it reports a new JDK method, add a rewrite to `STATIC_REWRITES` + a function in `Compat.kt` (+ a test in `CompatTest`).
+- R8 inlines `Compat` into callers (release dex shows `URLDecoder.decode(String,String)` directly) — that's fine/expected.
 - **YouTube CDN throttling (measured live)**: open-ended (`bytes=0-`), whole-file and no-Range requests run at 0.24 MB/s; bounded ranges of ~6 MB run at 5-12 MB/s. `ChunkedDataSource` therefore requests 4 MB bounded chunks. Don't replace it with the default ExoPlayer HTTP source. `clen=` in the URL gives total size.
 - YouTube returns NO muxed streams: only video-only (avc1 ≤1080p, vp9, av01) + audio (mp4 48/128 kbps, webm opus). Player merges video+audio with `MergingMediaSource`.
 - Stream URLs expire (~6 h): `Playback.onPlayerError` re-extracts on 403/404/410 and resumes (max 2 retries).

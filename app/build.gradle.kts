@@ -1,6 +1,58 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.FramesComputationMode
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
+/*
+ * Library code (e.g. NewPipeExtractor) is built against a newer JDK and calls methods that Android 10 (API 29) does
+ * not have -> NoSuchMethodError at runtime (D8/R8 + core-library desugaring do not cover them). This rewrites those
+ * static calls to equivalents in com.tjshea.tube.compat.Compat. Defined HERE (not buildSrc) so it shares AGP's/ASM's
+ * classloader. To find more offenders after a dependency change run:  python3 tools/apicheck.py
+ */
+abstract class ApiCompatFactory : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+        object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+            override fun visitMethod(access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?): MethodVisitor {
+                val mv = super.visitMethod(access, name, descriptor, signature, exceptions)
+                return object : MethodVisitor(Opcodes.ASM9, mv) {
+                    override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+                        val target = if (opcode == Opcodes.INVOKESTATIC) STATIC_REWRITES["$owner.$name$descriptor"] else null
+                        if (target != null) super.visitMethodInsn(Opcodes.INVOKESTATIC, COMPAT, target, descriptor, false)
+                        else super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+                    }
+                }
+            }
+        }
+
+    // Never rewrite the compat class itself (it must call the real, old API).
+    override fun isInstrumentable(classData: ClassData): Boolean = !classData.className.startsWith("com.tjshea.tube.compat.")
+
+    private companion object {
+        const val COMPAT = "com/tjshea/tube/compat/Compat"
+        // "owner.name+descriptor" of a static JDK method  ->  method with the same descriptor in Compat
+        val STATIC_REWRITES = mapOf(
+            "java/net/URLDecoder.decode(Ljava/lang/String;Ljava/nio/charset/Charset;)Ljava/lang/String;" to "urlDecode",
+            "java/net/URLEncoder.encode(Ljava/lang/String;Ljava/nio/charset/Charset;)Ljava/lang/String;" to "urlEncode",
+        )
+    }
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// Apply the Android-10 compat rewrite to every variant (project + dependency classes).
+androidComponents {
+    onVariants { variant ->
+        variant.instrumentation.transformClassesWith(ApiCompatFactory::class.java, InstrumentationScope.ALL) {}
+        variant.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COPY_FRAMES)
+    }
 }
 
 android {
@@ -11,8 +63,8 @@ android {
         applicationId = "com.tjshea.tube"
         minSdk = 29          // Android 10 (the Go tablet)
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     // Only English strings/resources: libraries drag in dozens of locales we never show.

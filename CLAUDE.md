@@ -31,6 +31,7 @@ All local data (subscriptions, history, positions) lives in `filesDir/*.json`; i
 ## Build / verify
 - `./gradlew :app:assembleDebug` · `./gradlew :app:assembleRelease` (R8+shrink) · `./gradlew :app:testDebugUnitTest`
 - Live YouTube extraction smoke test (needs network): `./gradlew :app:testDebugUnitTest -Plive=true --tests '*LiveExtractTest*'`
+- After ANY dependency change: `./gradlew :app:assembleDebug && python3 tools/apicheck.py` (finds calls to APIs missing on Android 10 — the NoSuchMethodError class of bug).
 - No emulator in the cloud container; on-device behaviour is only verified by the user's tablet or CI. Say so honestly.
 - Release APK path: `app/build/outputs/apk/release/app-release.apk` (signed with the committed non-secret debug-style key so updates install over each other).
 
