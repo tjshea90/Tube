@@ -99,4 +99,89 @@ class LiveExtractTest {
         fetch("full-bounded", "bytes=0-${clen - 1}")
         fetch("mid-open    ", "bytes=3000000-")
     }
+
+    /**
+     * Reproduces "plays then freezes": reads video+audio the way the player does (sequential bounded chunks, both
+     * streams at once) and prints per-chunk speed. Shows whether later chunks get throttled / rejected.
+     */
+    @Test fun cdn_sequential_chunks() = runBlocking {
+        val ids = listOf("dQw4w9WgXcQ", "9bZkp7q19f0", "kJQP7kiw5Fk")
+        for (id in ids) {
+            val p = YtRepo.play("https://www.youtube.com/watch?v=$id")
+            val plan = com.tjshea.tube.playback.StreamPicker.plan(p, 720, false, false)
+            val v = plan.video; val a = plan.audio
+            fun q(u: String, k: String) = Regex("[?&]$k=([^&]*)").find(u)?.groupValues?.get(1)
+            println("STREAMS '${p.title.take(30)}' ${p.durationSec}s video=${v?.height}p/${v?.fps}fps/${v?.codec?.take(9)}/${v?.bitrate}bps " +
+                "audio=${a?.mime}/${a?.bitrate}k")
+            for (s in listOfNotNull(v?.url, a?.url)) println("   PARAMS c=${q(s,"c")} pot=${q(s,"pot")?.take(6)} ratebypass=${q(s,"ratebypass")} source=${q(s,"source")} " +
+                "mime=${q(s,"mime")} clen=${q(s,"clen")} dur=${q(s,"dur")} sabr=${q(s,"sabr")} n=${q(s,"n")?.take(6)} host=${java.net.URI(s).host.take(30)}")
+            for (mode in listOf("header", "query+rn")) {
+                val results = java.util.concurrent.ConcurrentHashMap<String, MutableList<String>>()
+                val threads = listOfNotNull(v?.let { "video" to it.url }, a?.let { "audio" to it.url }).map { (name, url) ->
+                    Thread {
+                        var pos = 0L; val chunk = 4_000_000L; var rn = 1
+                        val list = results.getOrPut(name) { java.util.Collections.synchronizedList(mutableListOf()) }
+                        repeat(8) {
+                            val t = System.nanoTime()
+                            val rb = Request.Builder().header("User-Agent", Http.UA)
+                            if (mode == "header") rb.url(url).header("Range", "bytes=$pos-${pos + chunk - 1}")
+                            else rb.url("$url&range=$pos-${pos + chunk - 1}&rn=${rn++}")
+                            try {
+                                Http.client.newCall(rb.build()).execute().use { r ->
+                                    val n = r.body.bytes().size
+                                    val sec = (System.nanoTime() - t) / 1e9
+                                    list += "HTTP${r.code} ${"%.2f".format(n / 1e6 / sec)}MB/s(${n / 1000}KB/${"%.1f".format(sec)}s)"
+                                    pos += n
+                                    if (n == 0 || r.code !in 200..206) return@repeat
+                                }
+                            } catch (e: Exception) { list += "ERR ${e.javaClass.simpleName}" }
+                        }
+                    }.also { it.start() }
+                }
+                threads.forEach { it.join() }
+                for ((k, l) in results) println("   [$mode] $k: ${l.joinToString("  ")}")
+            }
+        }
+    }
+
+    /** Which request shape does googlevideo accept for c=VISIONOS URLs? (the 403 hunt) */
+    @Test fun cdn_request_matrix() = runBlocking {
+        val visionUa = org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(null)
+        println("VISION UA: $visionUa")
+        val ids = listOf("dQw4w9WgXcQ", "9bZkp7q19f0", "kJQP7kiw5Fk")
+        for (id in ids) {
+            val p = YtRepo.play("https://www.youtube.com/watch?v=$id")
+            val v = com.tjshea.tube.playback.StreamPicker.plan(p, 720, false, false).video!!
+            val results = mutableListOf<String>()
+            for (post in listOf(false, true)) for (ua in listOf("firefox", "vision")) for (rangeMode in listOf("header", "query")) for (rn in listOf(false, true)) {
+                var url = v.url; if (rn) url += "&rn=1"
+                if (rangeMode == "query") url += "&range=1000000-1999999"
+                val body = if (post) byteArrayOf(0x78, 0).let { okhttp3.RequestBody.create(null, it) } else null
+                val rb = Request.Builder().url(url).header("User-Agent", if (ua == "vision") visionUa else Http.UA)
+                    .method(if (post) "POST" else "GET", body)
+                if (rangeMode == "header") rb.header("Range", "bytes=1000000-1999999")
+                val code = try { Http.client.newCall(rb.build()).execute().use { r -> r.body.bytes(); r.code } } catch (e: Exception) { -1 }
+                results += "${if (post) "POST" else "GET "} ua=$ua $rangeMode rn=${if (rn) 1 else 0} -> $code"
+            }
+            println("MATRIX $id (${v.height}p c=${Regex("[?&]c=([^&]*)").find(v.url)?.groupValues?.get(1)}):\n   " + results.joinToString("\n   "))
+        }
+    }
+
+    /** Is the 403 an IP-binding artifact of the sandbox proxy? Compare URL ip= with our egress IP; show 403 body. */
+    @Test fun cdn_403_investigation() = runBlocking {
+        fun egress(): String = try { Http.client.newCall(Request.Builder().url("https://api.ipify.org").build()).execute().use { it.body.string() } } catch (e: Exception) { "?" }
+        println("EGRESS IPs (5 calls): " + (1..5).map { egress() })
+        for (id in listOf("9bZkp7q19f0", "dQw4w9WgXcQ")) {
+            for (attempt in 1..3) {
+                val p = YtRepo.play("https://www.youtube.com/watch?v=$id")
+                val v = com.tjshea.tube.playback.StreamPicker.plan(p, 720, false, false).video!!
+                val ipParam = Regex("[?&]ip=([^&]*)").find(v.url)?.groupValues?.get(1)
+                val req = Request.Builder().url(v.url).header("User-Agent", Http.UA).header("Range", "bytes=0-99999").build()
+                Http.client.newCall(req).execute().use { r ->
+                    val body = r.body.string().take(160).replace("\n", " ")
+                    println("INVEST $id attempt$attempt: urlIp=$ipParam egress=${egress()} -> HTTP ${r.code} ${r.headers["x-youtube-error"] ?: ""} body='${body}'")
+                }
+            }
+        }
+    }
 }
