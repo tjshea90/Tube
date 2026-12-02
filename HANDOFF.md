@@ -1,9 +1,10 @@
 # HANDOFF — read this first, update it at every milestone
 
 ## Status
-- Phase: **M1** (data layer done + live-verified; UI next)
-- Repo remote: ATTACHED `https://github.com/tjshea90/Tube.git` (branch `main`); session checkout is /home/user/Tube. In a new session: `add_repo` tjshea90/Tube (push) then clone/`git remote` as needed.
-- Last verified build: `./gradlew :app:assembleDebug` GREEN (M0 skeleton, minimal activity)
+- Phase: **M2 done in code, NOT yet verified on a device** → next is M3 (library) while the user tests the APK on the tablet.
+- Repo remote: ATTACHED `https://github.com/tjshea90/Tube.git` (branch `main`); session checkout /home/user/Tube. New session: `add_repo` tjshea90/Tube (push) → clone → `bash tools/setup-env.sh`.
+- Last verified: `testDebugUnitTest` (StreamPicker/Fmt) GREEN, `assembleRelease` GREEN → **6.0 MB APK**, minSdk 29, `armeabi-v7a`, R8 clean (no missing rules). Live YouTube extraction test GREEN from container.
+- NOT verified (no emulator in cloud): any on-device behaviour — Compose UI layout, ExoPlayer decode on MT8168, notification/foreground service, R8-shrunk extractor at runtime, Rhino JS speed on Cortex-A53. CI can't be inspected from the container (gh token invalid, GitHub MCP blocked).
 
 ## What the product is
 Ad-free third-party YouTube client ("premium-like" features without a Premium account): ad-free playback, background/audio-only
@@ -13,9 +14,9 @@ which is against YouTube's ToS — user accepted this by requesting the app; men
 
 ## Milestone ladder
 - [x] **M0** scaffold: Gradle builds, hooks + checkpoint scripts, CI, docs
-- [ ] **M1** extractor + data ✅(data layer)  + Home/Search UI ← current
-- [ ] **M2** player: stream picker (≤720p H.264 + AAC), ExoPlayer, own Compose controls, chunked range data source, MediaSession service (background + notification)
-- [ ] **M3** library: subscriptions (channel pages), watch history + resume position, playlists, import/export
+- [x] **M1** extractor + data + Home/Search UI
+- [x] **M2** player (code complete, device-unverified): StreamPicker, ChunkedDataSource, PlayerHub, Playback controller, PlaybackService, Watch screen + controls, MiniBar
+- [ ] **M3** library ← next: subscriptions (channel pages), watch history + resume position, playlists, import/export
 - [ ] **M4** premium-like extras: downloads (DownloadService + MediaMuxer), audio-only mode, sleep timer, SponsorBlock, speed
 - [ ] **M5** low-RAM hardening: baseline profile, R8 audit, memory/trim callbacks, size budget check, font-scale/orientation checks
 
@@ -26,8 +27,11 @@ which is against YouTube's ToS — user accepted this by requesting the app; men
   FINDING: YouTube returns NO muxed streams now — only video-only (avc1 up to 1080p, vp9, av01) + audio (mp4 48/128 kbps, webm opus) → player MUST merge video-only + audio (MergingMediaSource).
 
 ## NEXT STEPS
-1. M1b UI: theme (`ui/Theme.kt`), hand-rolled back stack (`ui/Nav.kt`), Home + Search screens with suggestions, video cards (Coil thumbnails, small memory cache), `TubeApp` init (YtRepo.init(OkDownloader()), Coil ImageLoader config, onTrimMemory).
-2. M2 player: `playback/StreamPicker.kt` (avc1 ≤720p + AAC), `playback/PlaybackService.kt` (MediaSessionService + ExoPlayer, MergingMediaSource of ProgressiveMediaSource), Compose controls + Watch screen, chunked-range data source if throttling observed.
+1. **User test pass first**: install `Tube-m2-player.apk` (GitHub Release `m2-player`, or `app/build/outputs/apk/release/app-release.apk`) on the tablet; fix whatever the user reports (likely: first-video extraction latency, SurfaceView/controls glitches, notification).
+2. M3 library: `data/JsonStore.kt` (atomic write, org.json) → subscriptions, watch history (cap 500) + resume position (save every ~10 s in `Playback`), Channel screen (`ChannelInfo`/`ChannelTabInfo`, Videos tab), playlists screen, bottom NavigationBar / NavigationRail (>=720dp), Library screen, import/export JSON + NewPipe-format subscription import.
+3. Search results currently filtered to videos only (`HomeVm`): add channel/playlist cards once Channel screen exists (`Item.Channel`, `Item.Playlist` already mapped in `YtRepo`).
+4. M4: DownloadService (video-only avc1 + m4a → MediaMuxer mp4), sleep timer, SponsorBlock (sponsor.ajay.app reachable), captions (SingleSampleMediaSource), POST_NOTIFICATIONS prompt for API 33+ devices.
+5. M5: `src/main/baseline-prof.txt` for `com.tjshea.tube.**`, measure cold start/PSS on the tablet (`adb shell dumpsys meminfo com.tjshea.tube`), trim `-keep` rules, check first-extraction time.
 
 ## Decisions (don't re-litigate)
 - Compose + Material 3, single Activity, hand-rolled back stack (no Navigation lib) — lighter on 2 GB.
@@ -37,6 +41,10 @@ which is against YouTube's ToS — user accepted this by requesting the app; men
 - No account sign-in in v1 (Google sign-in needs Play Services). Subscriptions are local; import from NewPipe/Takeout.
 
 ## Gotchas / findings
+- **YouTube CDN throttling (measured live)**: open-ended (`bytes=0-`), whole-file and no-Range requests run at 0.24 MB/s; bounded ranges of ~6 MB run at 5-12 MB/s. `ChunkedDataSource` therefore requests 4 MB bounded chunks. Don't replace it with the default ExoPlayer HTTP source. `clen=` in the URL gives total size.
+- YouTube returns NO muxed streams: only video-only (avc1 ≤1080p, vp9, av01) + audio (mp4 48/128 kbps, webm opus). Player merges video+audio with `MergingMediaSource`.
+- Stream URLs expire (~6 h): `Playback.onPlayerError` re-extracts on 403/404/410 and resumes (max 2 retries).
+- Media3 `@UnstableApi` is not a Kotlin RequiresOptIn → `@OptIn(UnstableApi::class)` just warns; harmless.
 - Toolchain that WORKS: AGP 9.5.3 + Gradle 9.9.3 (wrapper) + Kotlin 2.4.21 (AGP 9 built-in Kotlin: do NOT apply kotlin-android) + compileSdk 37.1 (`release(37){minorApiLevel=1}`) because Compose 1.13 requires it. Fresh container: run `bash tools/setup-env.sh` to install platform 37.1.
 - Container has JDK 21, Gradle 8.14.3, SDK platforms 29/34/36, build-tools 34–36, NO emulator/system images, no NDK.
 - github.com is blocked from the cloud container except session-attached repos; Maven Central, Google Maven, JitPack, Gradle plugins, YouTube are reachable.

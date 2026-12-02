@@ -58,4 +58,45 @@ class LiveExtractTest {
             assertTrue(r.code == 200 || r.code == 206)
         }
     }
+
+    /** Is the CDN throttling plain Range requests? Prints MB/s for a header-range vs a `&range=` query-range fetch. */
+    @Test fun cdn_throughput() = runBlocking {
+        val p = YtRepo.play("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        val v = p.videoOnly.first { it.codec.startsWith("avc1") && it.height == 720 }
+        val n = 6_000_000L
+        fun fetch(label: String, url: String, header: String?) {
+            val rb = Request.Builder().url(url).header("User-Agent", Http.UA)
+            if (header != null) rb.header("Range", header)
+            val t = System.nanoTime()
+            Http.client.newCall(rb.build()).execute().use { r ->
+                var total = 0L; val buf = ByteArray(65536); val src = r.body.byteStream()
+                while (total < n) { val k = src.read(buf); if (k < 0) break; total += k }
+                val sec = (System.nanoTime() - t) / 1e9
+                println("THROUGHPUT $label: HTTP ${r.code} ${total / 1_000_000.0} MB in ${"%.2f".format(sec)} s = ${"%.2f".format(total / 1e6 / sec)} MB/s")
+            }
+        }
+        fetch("header-range", v.url, "bytes=0-${n - 1}")
+        fetch("query-range ", v.url + "&range=0-${n - 1}", null)
+        fetch("no-range    ", v.url, null)
+    }
+
+    @Test fun cdn_open_ended_ranges() = runBlocking {
+        val p = YtRepo.play("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        val v = p.videoOnly.first { it.codec.startsWith("avc1") && it.height == 720 }
+        val clen = Regex("[?&]clen=(\\d+)").find(v.url)?.groupValues?.get(1)?.toLong() ?: v.contentLength
+        println("CLEN url=${Regex("[?&]clen=(\\d+)").find(v.url)?.groupValues?.get(1)} itag=${v.contentLength}")
+        val n = 6_000_000L
+        fun fetch(label: String, header: String) {
+            val t = System.nanoTime()
+            Http.client.newCall(Request.Builder().url(v.url).header("User-Agent", Http.UA).header("Range", header).build()).execute().use { r ->
+                var total = 0L; val buf = ByteArray(65536); val src = r.body.byteStream()
+                while (total < n) { val k = src.read(buf); if (k < 0) break; total += k }
+                val sec = (System.nanoTime() - t) / 1e9
+                println("OPENRANGE $label [$header]: HTTP ${r.code} ${total / 1e6} MB in ${"%.2f".format(sec)} s = ${"%.2f".format(total / 1e6 / sec)} MB/s")
+            }
+        }
+        fetch("open-ended ", "bytes=0-")
+        fetch("full-bounded", "bytes=0-${clen - 1}")
+        fetch("mid-open    ", "bytes=3000000-")
+    }
 }
